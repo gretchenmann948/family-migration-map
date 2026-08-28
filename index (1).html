@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Family Migration Map</title>
+
+<link rel="stylesheet" href="https://js.arcgis.com/4.31/esri/themes/dark/main.css" />
+<script src="https://js.arcgis.com/4.31/"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --ink:#14151c;
+    --panel:#1b1d27;
+    --panel-line:#2c2f3d;
+    --paper:#e9e6df;
+    --brass:#c9a227;
+    --brass-dim:#8a7222;
+    --muted:#8b8d9a;
+    --paternal-gf:#ed5151;
+    --paternal-gm:#149ece;
+    --maternal-gm:#a7c636;
+    --maternal-gf:#9e559c;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--ink);color:var(--paper);font-family:'Inter',sans-serif;overflow:hidden;}
+
+  #app{display:grid;grid-template-columns:340px 1fr;grid-template-rows:1fr auto;height:100%;}
+
+  /* ---------- Sidebar ---------- */
+  #sidebar{grid-row:1/3;background:var(--panel);border-right:1px solid var(--panel-line);display:flex;flex-direction:column;overflow:hidden;}
+  #sidebar-header{padding:20px 18px 14px;border-bottom:1px solid var(--panel-line);}
+  #sidebar-header h1{font-family:'Fraunces',serif;font-weight:600;font-size:20px;margin:0 0 12px;letter-spacing:.2px;}
+  #search{width:100%;padding:9px 10px;background:var(--ink);border:1px solid var(--panel-line);color:var(--paper);border-radius:6px;font-family:'Inter',sans-serif;font-size:13px;}
+  #search:focus{outline:1px solid var(--brass);border-color:var(--brass);}
+
+  /* Event-type filter (feature: category toggle) */
+  #type-filter{margin-top:10px;}
+  #type-filter details.gen{margin-bottom:0;}
+  #type-filter summary{padding:6px 6px 6px 0 !important;}
+  .type-option{display:flex;align-items:center;gap:7px;font-size:12px;padding:4px 6px 4px 20px;color:var(--muted);cursor:pointer;}
+  .type-option input{accent-color:var(--brass);cursor:pointer;}
+
+  #tree{flex:1;overflow-y:auto;padding:8px 10px 100px;}
+  details.gen{margin-bottom:4px;}
+  details.gen>summary{position:relative;cursor:pointer;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:8px 30px 8px 6px;list-style:none;}
+  details.gen>summary::-webkit-details-marker{display:none;}
+  details.gen>summary::before{content:"▸";display:inline-block;margin-right:6px;transition:transform .15s;}
+  details.gen[open]>summary::before{transform:rotate(90deg);}
+
+  details.branch{margin-left:10px;}
+  details.branch>summary{position:relative;cursor:pointer;font-size:12px;padding:5px 26px 5px 6px;list-style:none;color:var(--muted);}
+  details.branch>summary::-webkit-details-marker{display:none;}
+
+  .gen-toggle,.branch-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);accent-color:var(--brass);cursor:pointer;}
+  .gen-toggle{width:12px;height:12px;}
+  .branch-toggle{width:11px;height:11px;}
+  /* Dim the label of a generation/branch whose map visibility is switched off, without touching the collapse triangle */
+  details.gen:has(>.gen-toggle:not(:checked))>summary,
+  details.branch:has(>.branch-toggle:not(:checked))>summary{opacity:.45;}
+
+  .ancestor-item{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 20px;cursor:pointer;border-radius:5px;font-size:13.5px;}
+  .ancestor-item:hover{background:rgba(255,255,255,.04);}
+  .ancestor-item.selected{background:rgba(201,162,39,.14);color:var(--brass);}
+  .swatch{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
+  .ancestor-item.hidden-by-search{display:none;}
+
+  /* Event detail panel, replaces tree when an ancestor is selected */
+  #detail{display:none;flex:1;overflow-y:auto;padding:16px 16px 100px;}
+  #detail.active{display:block;}
+  #detail-back{background:none;border:none;color:var(--muted);font-family:'Inter',sans-serif;font-size:12px;cursor:pointer;padding:0 0 14px;}
+  #detail-back:hover{color:var(--paper);}
+  #detail h2{font-family:'Fraunces',serif;font-size:22px;margin:0 0 2px;}
+  #detail .meta{color:var(--muted);font-size:12px;margin-bottom:10px;}
+  #isolate-toggle-label{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);margin-bottom:16px;cursor:pointer;user-select:none;}
+  #isolate-toggle-label input{accent-color:var(--brass);cursor:pointer;}
+  .event-row{border-left:2px solid var(--panel-line);padding:2px 0 14px 14px;position:relative;cursor:pointer;}
+  .event-row::before{content:"";position:absolute;left:-5px;top:4px;width:8px;height:8px;border-radius:50%;background:var(--brass);}
+  .event-row.no-location::before{background:var(--muted);}
+  .event-row.selected-event{border-left-color:var(--brass);box-shadow:0 0 0 1px var(--brass);border-radius:4px;background:rgba(201,162,39,.08);}
+  .event-year{font-family:'Roboto Mono',monospace;font-size:12px;color:var(--brass);}
+  .event-age{font-family:'Roboto Mono',monospace;font-size:11px;color:var(--muted);margin-left:7px;}
+  .event-type{font-size:13.5px;font-weight:500;margin:2px 0;}
+  .event-tag{display:inline-block;font-size:10px;color:var(--muted);border:1px solid var(--panel-line);border-radius:3px;padding:1px 5px;margin-left:6px;vertical-align:middle;}
+  .event-address{font-size:12px;color:var(--muted);margin-top:2px;}
+  .event-narrative{font-size:12.5px;color:#c9cad3;margin-top:4px;line-height:1.4;}
+
+  /* ---------- Map ---------- */
+  #viewDiv{grid-column:2;grid-row:1;position:relative;}
+
+  /* ---------- Timeline ---------- */
+  #timeline{grid-column:2;grid-row:2;background:var(--panel);border-top:1px solid var(--panel-line);padding:12px 24px 16px;}
+  #timeline-top{display:flex;align-items:center;gap:14px;margin-bottom:6px;}
+  #play-btn{background:var(--brass);color:var(--ink);border:none;border-radius:50%;width:30px;height:30px;font-size:13px;cursor:pointer;flex-shrink:0;}
+  #play-btn:hover{background:#ddb437;}
+  #year-label{font-family:'Roboto Mono',monospace;font-size:15px;color:var(--brass);min-width:44px;}
+  #slider-wrap{position:relative;flex:1;}
+  #ticks{position:relative;height:8px;margin-bottom:2px;}
+  .tick{position:absolute;top:0;width:1px;height:8px;background:var(--panel-line);}
+  #year-slider{width:100%;accent-color:var(--brass);}
+  #range-labels{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);font-family:'Roboto Mono',monospace;margin-top:2px;}
+
+  ::-webkit-scrollbar{width:8px;}
+  ::-webkit-scrollbar-thumb{background:var(--panel-line);border-radius:4px;}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="sidebar">
+    <div id="sidebar-header">
+      <h1>Family Migration</h1>
+      <input id="search" type="text" placeholder="Search ancestors…" />
+      <div id="type-filter"></div>
+    </div>
+    <div id="tree"></div>
+    <div id="detail">
+      <button id="detail-back">&larr; Back to list</button>
+      <h2 id="detail-name"></h2>
+      <div class="meta" id="detail-meta"></div>
+      <label id="isolate-toggle-label"><input type="checkbox" id="isolate-toggle" checked /> Grey out other paths</label>
+      <div id="detail-events"></div>
+    </div>
+  </div>
+
+  <div id="viewDiv"></div>
+
+  <div id="timeline">
+    <div id="timeline-top">
+      <button id="play-btn">&#9654;</button>
+      <span id="year-label">—</span>
+      <div id="slider-wrap">
+        <div id="ticks"></div>
+        <input type="range" id="year-slider" min="0" max="100" value="0" />
+      </div>
+    </div>
+    <div id="range-labels"><span id="range-min"></span><span id="range-max"></span></div>
+  </div>
+</div>
+
+<script>
+// ===================== CONFIG =====================
+const API_KEY = "AAPTaw2MsYoroVK4ApS2lE9lD7w..7AJFplaYSDn730nYWbjNVwPS6y3aVFnDvwaAdJ8cc3uq6RXuDak2lLzF7mBxkSXUW6b-3s1loihXnb4_1O9v417n7eQk0O6hiUPkx4rlExyo3NzSZa8UZ-_mFCwqqff4LA5qL9F-3KJKpiLGZheyVoe6s_Kr7Iz5NWJgUgsn0YeASz_-3xsEOjsPDHzZx5t1KzoL3ifov94amo-ONx7cUJH_wPfK3ILrZ6CgzMAOvYaEkUAMYCgQbDBm0I20Pw..AT1_oEjx0B1H";
+const WEBSCENE_ITEM_ID = "9b8c3ec01cb84edbaa3f1bc9b0244cb2";
+// ====================================================
+
+const LINE_COLORS = {
+  "Paternal_Grandfather": [237, 81, 81],
+  "Paternal_Grandmother": [20, 158, 206],
+  "Maternal_Grandmother": [167, 198, 54],
+  "Maternal_Grandfather": [158, 85, 156]
+};
+const DEFAULT_COLOR = [180, 180, 180];
+
+require([
+  "esri/config",
+  "esri/WebScene",
+  "esri/views/SceneView",
+  "esri/layers/GraphicsLayer",
+  "esri/Graphic",
+  "esri/geometry/Polyline",
+  "esri/layers/support/FeatureFilter",
+  "esri/layers/support/FeatureEffect"
+], function (esriConfig, WebScene, SceneView, GraphicsLayer, Graphic, Polyline, FeatureFilter, FeatureEffect) {
+
+  esriConfig.apiKey = API_KEY;
+
+  const scene = new WebScene({ portalItem: { id: WEBSCENE_ITEM_ID } });
+  const view = new SceneView({ container: "viewDiv", map: scene, popupEnabled: true });
+
+  // Lines live on their own graphics layer, separate from the hosted point layer
+  const lineLayer = new GraphicsLayer({ title: "Migration Paths", elevationInfo: { mode: "on-the-ground" } });
+
+  let pointLayer = null;          // the hosted feature layer from the WebScene
+  let ancestors = new Map();      // Ancestor_ID -> { id, name, generation, branch, grandparentLine, events[] }
+  let lineSegments = new Map();   // Ancestor_ID -> array of { graphic, toYear } (one graphic per consecutive coordinate pair)
+  let ancestorExtents = new Map(); // Ancestor_ID -> Extent of that person's full path (for the zoom-to-path camera move on selection)
+  let selectedId = null;
+  let selectedEventObjectId = null;
+  let minYear = Infinity, maxYear = -Infinity;
+  let isPlaying = false, playTimer = null;
+
+  // Generation / line visibility toggles (feature 1). Empty = everything shown.
+  let hiddenGenerations = new Set();
+  let hiddenLines = new Set();
+
+  // Event-type category toggles (feature 2). Empty = everything shown.
+  // This is done entirely through attribute filtering (definitionExpression) on the
+  // single hosted point layer -- no second WebScene layer needed. Same mechanism
+  // already used for generation/grandparent-line hiding below.
+  let eventTypes = new Set();
+  let hiddenEventTypes = new Set();
+
+  // Grey-out-others-on-select (feature 3). Reset to true every time a new ancestor is selected.
+  let isolateSelected = true;
+
+  view.when(() => {
+    scene.add(lineLayer);
+    pointLayer = scene.layers.find(l => l.type === "feature");
+    if (!pointLayer) { console.error("No feature layer found in the WebScene."); return; }
+    pointLayer.outFields = ["*"]; // ensure hitTest graphics carry every attribute, not just render fields
+
+    return pointLayer.load().then(() => pointLayer.queryFeatures({
+      where: "1=1",
+      outFields: ["*"],
+      returnGeometry: false
+    }));
+  }).then(result => {
+    if (!result) return;
+    buildAncestorData(result.features);
+    buildEventTypeFilter();
+    buildLines();
+    buildSidebarTree();
+    buildTimeline();
+    setupMapClick();
+    setupSearch();
+    setupPlayButton();
+    setupIsolateToggle();
+    updateHiddenFilter();
+  }).catch(err => console.error(err));
+
+  // ---------- Date / year helpers ----------
+  // A single "effective year" per event: Display_Year when present, otherwise the
+  // year parsed out of Exact_Date. Used for the timeline range, tick marks, the
+  // ±5-year filter window, and the progressive-line cutoff -- so events that only
+  // have an Exact_Date (no Display_Year) are no longer invisible to all of that math.
+  function computeEffectiveYear(displayYear, exactDate) {
+    if (displayYear !== null && displayYear !== undefined) return displayYear;
+    if (exactDate) {
+      const d = new Date(exactDate);
+      if (!isNaN(d.getTime())) return d.getFullYear();
+    }
+    return null;
+  }
+
+  // Sort key on a single, consistent millisecond scale so exact-date events and
+  // display-year-only events interleave correctly. Events with a real Exact_Date
+  // sort by that exact instant. Events that only have a Display_Year are anchored
+  // to the END of that year (Dec 31), so they sort AFTER any same-year event that
+  // carries a precise Exact_Date instead of potentially cutting in front of it and
+  // breaking the connecting line's chronological order. Events with neither a
+  // parseable Exact_Date nor a Display_Year sort last (undated), rather than
+  // collapsing to the 1970 epoch, which could otherwise land them mid-timeline.
+  function eventSortKey(e) {
+    if (e.exactDate) {
+      const d = new Date(e.exactDate);
+      if (!isNaN(d.getTime())) return d.getTime();
+    }
+    if (e.effectiveYear !== null && e.effectiveYear !== undefined) return Date.UTC(e.effectiveYear, 11, 31);
+    return Infinity;
+  }
+
+  // Human-readable date for an event row: exact date when we have one, else the
+  // display year, else an em dash.
+  function formatEventDate(e) {
+    if (e.exactDate) {
+      const d = new Date(e.exactDate);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+      }
+    }
+    return (e.year !== null && e.year !== undefined) ? String(e.year) : "—";
+  }
+
+  // Finds an ancestor's birth event (by Event_Type containing "birth") to use as
+  // the age reference point. Returns null if no birth event is on record, in which
+  // case we simply don't show ages for that person rather than guessing.
+  function getBirthReference(anc) {
+    const birthEvent = anc.events.find(e => /birth/i.test(e.eventType || ""));
+    if (!birthEvent) return null;
+    let date = null;
+    if (birthEvent.exactDate) {
+      const d = new Date(birthEvent.exactDate);
+      if (!isNaN(d.getTime())) date = d;
+    }
+    return { date, year: birthEvent.effectiveYear };
+  }
+
+  function calcAge(birthRef, e) {
+    if (!birthRef) return null;
+    if (birthRef.date && e.exactDate) {
+      const ed = new Date(e.exactDate);
+      if (!isNaN(ed.getTime())) {
+        let age = ed.getFullYear() - birthRef.date.getFullYear();
+        const beforeBirthdayThisYear =
+          (ed.getMonth() < birthRef.date.getMonth()) ||
+          (ed.getMonth() === birthRef.date.getMonth() && ed.getDate() < birthRef.date.getDate());
+        if (beforeBirthdayThisYear) age--;
+        return age >= 0 ? age : null;
+      }
+    }
+    const birthYear = birthRef.date ? birthRef.date.getFullYear() : birthRef.year;
+    if (birthYear === null || birthYear === undefined) return null;
+    if (e.effectiveYear === null || e.effectiveYear === undefined) return null;
+    const age = e.effectiveYear - birthYear;
+    return age >= 0 ? age : null;
+  }
+
+  // ---------- Data grouping ----------
+  function buildAncestorData(features) {
+    features.forEach(f => {
+      const a = f.attributes;
+      if (!ancestors.has(a.Ancestor_ID)) {
+        ancestors.set(a.Ancestor_ID, {
+          id: a.Ancestor_ID,
+          name: a.Ancestor_Name || "(unnamed)",
+          generation: a.Generation_Num,
+          branch: a.Lineage_Branch,
+          grandparentLine: a.Grandparent_Line,
+          events: []
+        });
+      }
+      const lat = (a.Latitude !== null && a.Latitude !== undefined && a.Latitude !== "") ? Number(a.Latitude) : null;
+      const lon = (a.Longitude !== null && a.Longitude !== undefined && a.Longitude !== "") ? Number(a.Longitude) : null;
+      const year = a.Display_Year !== null && a.Display_Year !== undefined ? Number(a.Display_Year) : null;
+      const eventType = a.Event_Type || "Event";
+      const effectiveYear = computeEffectiveYear(year, a.Exact_Date);
+
+      ancestors.get(a.Ancestor_ID).events.push({
+        objectId: a.ObjectId,
+        year: year,
+        exactDate: a.Exact_Date,
+        effectiveYear: effectiveYear,
+        eventType: eventType,
+        address: a.Historical_Address,
+        narrative: a.Narrative_Description,
+        lat: lat,
+        lon: lon
+      });
+
+      eventTypes.add(eventType);
+      if (effectiveYear !== null) { minYear = Math.min(minYear, effectiveYear); maxYear = Math.max(maxYear, effectiveYear); }
+    });
+
+    ancestors.forEach(anc => {
+      anc.events.sort((x, y) => eventSortKey(x) - eventSortKey(y));
+    });
+  }
+
+  // ---------- Event-type filter (feature 2) ----------
+  function buildEventTypeFilter() {
+    const container = document.getElementById("type-filter");
+    container.innerHTML = "";
+    if (eventTypes.size === 0) return;
+
+    const details = document.createElement("details");
+    details.className = "gen";
+    const summary = document.createElement("summary");
+    summary.textContent = "Filter by Event Type";
+    details.appendChild(summary);
+
+    [...eventTypes].sort().forEach(type => {
+      const label = document.createElement("label");
+      label.className = "type-option";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !hiddenEventTypes.has(type);
+      cb.addEventListener("change", e => {
+        if (e.target.checked) hiddenEventTypes.delete(type); else hiddenEventTypes.add(type);
+        onVisibilityToggled();
+      });
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(type));
+      details.appendChild(label);
+    });
+
+    container.appendChild(details);
+  }
+
+  // ---------- Lines ----------
+  // Returns each known coordinate paired with the year it happened, in
+  // chronological order. optionally capped to events at/before upToYear.
+  function coordsWithYears(ancestor, upToYear) {
+    return ancestor.events
+      .filter(e => e.lat !== null && e.lon !== null && (upToYear === undefined || (e.effectiveYear ?? -Infinity) <= upToYear))
+      .map(e => ({ coord: [e.lon, e.lat], year: e.effectiveYear }));
+  }
+
+  const GREY_COLOR = [130, 130, 130];
+
+  // Selected only makes an already-passed segment brighter/more prominent than
+  // a normal ancestor's passed segment -- it no longer forces full brightness
+  // on segments that haven't been reached yet. An unreached segment (selected
+  // or not) sits at the same baseline dim style until its own year passes.
+  function lineSymbol(color, selected, passed, greyed) {
+    const useColor = greyed ? GREY_COLOR : color;
+    const opacity = greyed ? 0.12 : (passed ? (selected ? 0.95 : 0.7) : 0.5);
+    const size = greyed ? 2 : (passed ? 6 : 4);
+    return {
+      type: "line-3d",
+      symbolLayers: [{
+        type: "line",
+        material: { color: [...useColor, opacity] },
+        size: size
+      }]
+    };
+  }
+
+  // ---------- Generation / line visibility (feature 1) ----------
+  function branchKeyOf(anc) {
+    return anc.grandparentLine || anc.branch || "Other";
+  }
+
+  function getHiddenAncestorIds() {
+    const hidden = new Set();
+    ancestors.forEach((anc, id) => {
+      if (hiddenGenerations.has(anc.generation) || hiddenLines.has(branchKeyOf(anc))) hidden.add(id);
+    });
+    return hidden;
+  }
+
+  function sqlIdList(ids) {
+    return ids.map(id => (typeof id === "string" ? `'${String(id).replace(/'/g, "''")}'` : id)).join(",");
+  }
+
+  // Hard-removes hidden ancestors' points AND hidden event-type points from the
+  // hosted layer (separate from the soft year-based dimming that applyYear/
+  // featureEffect does on top of this). Both filters combine with AND.
+  function updateHiddenFilter() {
+    if (!pointLayer) return;
+    const clauses = [];
+    const hiddenIds = getHiddenAncestorIds();
+    if (hiddenIds.size) clauses.push(`Ancestor_ID NOT IN (${sqlIdList([...hiddenIds])})`);
+    if (hiddenEventTypes.size) clauses.push(`Event_Type NOT IN (${sqlIdList([...hiddenEventTypes])})`);
+    pointLayer.definitionExpression = clauses.length ? clauses.join(" AND ") : null;
+  }
+
+  function onVisibilityToggled() {
+    updateHiddenFilter();
+    const currentYear = Number(document.getElementById("year-slider").value) + minYear;
+    refreshLineEmphasis(currentYear);
+  }
+
+  function buildLines() {
+    ancestors.forEach(anc => {
+      const points = coordsWithYears(anc, undefined);
+      if (points.length < 2) return; // not enough known locations to draw a path
+      const color = LINE_COLORS[anc.grandparentLine] || DEFAULT_COLOR;
+
+      // Store the full path's extent once, purely so selectAncestor() can zoom
+      // to this person's whole path -- this geometry is never itself added to
+      // the map.
+      const fullGeometry = new Polyline({ paths: [points.map(p => p.coord)], spatialReference: { wkid: 4326 } });
+      ancestorExtents.set(anc.id, fullGeometry.extent);
+
+      // One graphic PER SEGMENT (each consecutive pair of known coordinates),
+      // rather than a single graphic for the whole path. A single graphic can
+      // only take one symbol for its entire length, so the line connecting,
+      // say, 1870 to 1880 was only able to "light up" (thicken) once the
+      // person's LAST known event had passed -- not once 1880 itself had
+      // passed. Splitting into per-segment graphics lets each segment light up
+      // independently, based on its own endpoint year.
+      const segs = [];
+      for (let i = 1; i < points.length; i++) {
+        const path = [points[i - 1].coord, points[i].coord];
+        const graphic = new Graphic({
+          geometry: new Polyline({ paths: [path], spatialReference: { wkid: 4326 } }),
+          symbol: lineSymbol(color, false, false, false),
+          attributes: { Ancestor_ID: anc.id }
+        });
+        segs.push({ graphic, toYear: points[i].year });
+        lineLayer.add(graphic);
+      }
+      lineSegments.set(anc.id, segs);
+    });
+  }
+
+  // NOTE: Graphic objects added straight to a GraphicsLayer have no built-in
+  // "visible" property -- setting graphic.visible on them is silently a no-op,
+  // so segments are actually added to / removed from lineLayer to hide/show
+  // them (used for the generation/grandparent-line checkboxes).
+  //
+  // A segment "lights up" (full thickness, and brighter still if it belongs to
+  // the selected ancestor) once its OWN endpoint year has been reached -- not
+  // when the whole ancestor's path is complete, and not just for the selected
+  // ancestor. Before that, every segment (selected or not) sits at the same
+  // baseline dim style.
+  function refreshLineEmphasis(year) {
+    const hiddenIds = getHiddenAncestorIds();
+    lineSegments.forEach((segs, id) => {
+      const anc = ancestors.get(id);
+      const color = LINE_COLORS[anc.grandparentLine] || DEFAULT_COLOR;
+      const isHidden = hiddenIds.has(id);
+      const isSelected = id === selectedId;
+      const greyed = !!selectedId && isolateSelected && !isSelected;
+
+      segs.forEach(seg => {
+        const reached = seg.toYear !== null && seg.toYear !== undefined && year >= seg.toYear;
+        // The selected ancestor's full path is always shown (same as every
+        // other ancestor) -- selection no longer hides segments that haven't
+        // been reached yet. Each segment's own "reached" state drives whether
+        // it's at baseline or lit up, via lineSymbol's passed/selected params.
+        const shouldShow = !isHidden;
+        const currentlyInLayer = lineLayer.graphics.includes(seg.graphic);
+
+        if (!shouldShow) {
+          if (currentlyInLayer) lineLayer.remove(seg.graphic);
+          return;
+        }
+        if (!currentlyInLayer) lineLayer.add(seg.graphic);
+
+        seg.graphic.symbol = lineSymbol(color, isSelected, reached, greyed);
+      });
+    });
+  }
+
+  // Keeps the camera following the selected ancestor's most recently-revealed
+  // point as the slider advances (the "leading edge" of the progressive reveal).
+  function focusLeadingEdge(year) {
+    if (!selectedId) return;
+    const anc = ancestors.get(selectedId);
+    const points = coordsWithYears(anc, year);
+    if (!points.length) return;
+    const last = points[points.length - 1].coord;
+    view.goTo({ center: last, scale: view.scale }, { duration: 800, easing: "ease-out" }).catch(() => {});
+  }
+
+  // ---------- Sidebar tree ----------
+  function buildSidebarTree() {
+    const tree = document.getElementById("tree");
+    const byGen = new Map();
+    ancestors.forEach(anc => {
+      if (!byGen.has(anc.generation)) byGen.set(anc.generation, new Map());
+      const byBranch = byGen.get(anc.generation);
+      const key = anc.grandparentLine || anc.branch || "Other";
+      if (!byBranch.has(key)) byBranch.set(key, []);
+      byBranch.get(key).push(anc);
+    });
+
+    const gens = [...byGen.keys()].sort((a, b) => a - b);
+    gens.forEach(gen => {
+      const genDetails = document.createElement("details");
+      genDetails.className = "gen";
+      genDetails.open = gen === gens[0];
+      const genSummary = document.createElement("summary");
+      genSummary.textContent = "Generation " + gen;
+      genDetails.appendChild(genSummary);
+
+      // Toggle to show/hide this whole generation's points & lines on the map.
+      // Lives inside <summary> (not as sibling <details> content) so it stays visible
+      // whether the tree branch is collapsed or open.
+      //
+      // FIX: the previous version called e.preventDefault() on the checkbox's own
+      // 'click' event and then manually re-derived/re-assigned .checked with a
+      // double negation. For a checkbox, preventDefault() on 'click' cancels the
+      // browser's own check-state change and reverts .checked back to its
+      // pre-click value once the event finishes dispatching -- so combined with
+      // the manual re-assignment, every click ended up computing and re-applying
+      // the *original* (pre-click) value. Net effect: the box could never actually
+      // become unchecked, hiddenGenerations was never populated, and nothing ever
+      // toggled -- exactly the "stays checked, doesn't hide the lines" symptom.
+      // The fix: only stop propagation (so the click doesn't also bubble up and
+      // toggle the parent <summary>/<details> open-closed), and read the real new
+      // state from the 'change' event instead of fighting the checkbox's default
+      // behavior.
+      const genToggle = document.createElement("input");
+      genToggle.type = "checkbox";
+      genToggle.className = "gen-toggle";
+      genToggle.checked = !hiddenGenerations.has(gen);
+      genToggle.title = "Show/hide this generation on the map";
+      genToggle.addEventListener("click", e => e.stopPropagation());
+      genToggle.addEventListener("change", e => {
+        if (e.target.checked) hiddenGenerations.delete(gen); else hiddenGenerations.add(gen);
+        onVisibilityToggled();
+      });
+      genSummary.appendChild(genToggle);
+
+      const branches = [...byGen.get(gen).keys()].sort();
+      branches.forEach(branchKey => {
+        const branchDetails = document.createElement("details");
+        branchDetails.className = "branch";
+        branchDetails.open = true;
+        const branchSummary = document.createElement("summary");
+        branchSummary.textContent = branchKey.replace(/_/g, " ");
+        branchDetails.appendChild(branchSummary);
+
+        // Toggle to show/hide just this grandparent line on the map (independent
+        // of the generation toggle above). Same fix as genToggle above.
+        const branchToggle = document.createElement("input");
+        branchToggle.type = "checkbox";
+        branchToggle.className = "branch-toggle";
+        branchToggle.checked = !hiddenLines.has(branchKey);
+        branchToggle.title = "Show/hide this line on the map";
+        branchToggle.addEventListener("click", e => e.stopPropagation());
+        branchToggle.addEventListener("change", e => {
+          if (e.target.checked) hiddenLines.delete(branchKey); else hiddenLines.add(branchKey);
+          onVisibilityToggled();
+        });
+        branchSummary.appendChild(branchToggle);
+
+        byGen.get(gen).get(branchKey)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .forEach(anc => {
+            const item = document.createElement("div");
+            item.className = "ancestor-item";
+            item.dataset.ancestorId = anc.id;
+            item.dataset.name = anc.name.toLowerCase();
+            const color = LINE_COLORS[anc.grandparentLine] || DEFAULT_COLOR;
+            item.innerHTML = `<span class="swatch" style="background:rgb(${color.join(",")})"></span>${anc.name}`;
+            item.addEventListener("click", () => selectAncestor(anc.id));
+            branchDetails.appendChild(item);
+          });
+
+        genDetails.appendChild(branchDetails);
+      });
+      tree.appendChild(genDetails);
+    });
+  }
+
+  // ---------- Detail panel ----------
+  function selectAncestor(id, focusObjectId) {
+    selectedId = id;
+    selectedEventObjectId = focusObjectId || null;
+
+    // Every new selection starts greyed-out-others by default (feature 3); the
+    // sidebar checkbox reflects that reset even if the user had turned it off
+    // for a previously-selected person.
+    isolateSelected = true;
+    const isolateCheckbox = document.getElementById("isolate-toggle");
+    if (isolateCheckbox) isolateCheckbox.checked = true;
+
+    document.querySelectorAll(".ancestor-item").forEach(el => {
+      el.classList.toggle("selected", el.dataset.ancestorId === id);
+    });
+
+    const anc = ancestors.get(id);
+    document.getElementById("tree").style.display = "none";
+    document.getElementById("search").style.display = "none";
+    const detail = document.getElementById("detail");
+    detail.classList.add("active");
+    document.getElementById("detail-name").textContent = anc.name;
+    document.getElementById("detail-meta").textContent =
+      `Generation ${anc.generation} · ${(anc.grandparentLine || "").replace(/_/g, " ")}`;
+
+    const birthRef = getBirthReference(anc);
+
+    const eventsEl = document.getElementById("detail-events");
+    eventsEl.innerHTML = "";
+    anc.events.forEach(e => {
+      const row = document.createElement("div");
+      row.className = "event-row" + (e.lat === null ? " no-location" : "") + (e.objectId === selectedEventObjectId ? " selected-event" : "");
+      row.dataset.objectId = e.objectId;
+      row.addEventListener("click", () => selectEvent(e));
+      const age = calcAge(birthRef, e);
+      row.innerHTML = `
+        <span class="event-year">${formatEventDate(e)}</span>${age !== null ? `<span class="event-age">Age ${age}</span>` : ""}
+        <div class="event-type">${e.eventType}${e.lat === null ? '<span class="event-tag">location unknown</span>' : ""}</div>
+        ${e.address ? `<div class="event-address">${e.address}</div>` : ""}
+        ${e.narrative ? `<div class="event-narrative">${e.narrative}</div>` : ""}
+      `;
+      eventsEl.appendChild(row);
+    });
+
+    if (focusObjectId) {
+      const row = eventsEl.querySelector(`[data-object-id="${focusObjectId}"]`);
+      if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+
+    // Give the viewer the whole path in context first
+    const extent = ancestorExtents.get(id);
+    if (extent) {
+      view.goTo(extent.expand(1.6), { duration: 1000 }).catch(() => {});
+    }
+
+    // Feature 2: clicking a sidebar row or a map dot moves the timeline to that
+    // event's year. If there's no specific event in focus (e.g. selected via the
+    // tree list rather than a dot/row), just re-apply the timeline at wherever it
+    // currently sits, same as before.
+    let targetYear = Number(document.getElementById("year-slider").value) + minYear;
+    if (focusObjectId) {
+      const focusEvent = anc.events.find(ev => ev.objectId === focusObjectId);
+      if (focusEvent && focusEvent.effectiveYear !== null) targetYear = focusEvent.effectiveYear;
+    }
+    jumpSliderToYear(targetYear);
+  }
+
+  // Moves the slider to a given year and re-runs applyYear, which in turn
+  // re-applies the progressive line, the passed/upcoming line styling, and the
+  // year-based point dimming — all the existing timeline behavior stays intact.
+  function jumpSliderToYear(year) {
+    const slider = document.getElementById("year-slider");
+    const clamped = Math.max(minYear, Math.min(maxYear, year));
+    slider.value = clamped - minYear;
+    applyYear(clamped);
+  }
+
+  document.getElementById("detail-back").addEventListener("click", () => {
+    selectedId = null;
+    selectedEventObjectId = null;
+    // With selectedId now null, refreshLineEmphasis's grey-out condition (which
+    // requires a selectedId) no longer applies to anyone — this is the "un-grey
+    // automatically on Back, no checkbox needed" behavior from feature 3.
+    isolateSelected = true; // reset so the next selection starts greyed again
+    const currentYear = Number(document.getElementById("year-slider").value) + minYear;
+    refreshLineEmphasis(currentYear);
+    document.querySelectorAll(".ancestor-item").forEach(el => el.classList.remove("selected"));
+    document.getElementById("detail").classList.remove("active");
+    document.getElementById("tree").style.display = "block";
+    document.getElementById("search").style.display = "block";
+  });
+
+  // Selecting a single event: sidebar row click and map dot click both funnel through this.
+  // Standardized so both directions do the same thing: highlight the row, zoom/pan the
+  // camera to the point, open the native popup for it, and move the timeline.
+  function selectEvent(e) {
+    selectedEventObjectId = e.objectId;
+    document.querySelectorAll(".event-row").forEach(el => {
+      el.classList.toggle("selected-event", Number(el.dataset.objectId) === e.objectId);
+    });
+    if (e.lat !== null && e.lon !== null) {
+      view.goTo({ center: [e.lon, e.lat] }, { duration: 800, easing: "ease-out" }).catch(() => {});
+      openPopupForEvent(e);
+    }
+    // Feature 2: sidebar row click also jumps the timeline, same as clicking the dot does.
+    if (e.effectiveYear !== null) {
+      jumpSliderToYear(e.effectiveYear);
+    }
+  }
+
+  // Opens the map's native popup for a given event, the same popup that appears
+  // when the dot itself is clicked -- this is what makes sidebar-row clicks and
+  // map-dot clicks behave identically in both directions.
+  function openPopupForEvent(e) {
+    if (!pointLayer) return;
+    pointLayer.queryFeatures({ objectIds: [e.objectId], outFields: ["*"], returnGeometry: true })
+      .then(result => {
+        if (result.features && result.features.length) {
+          view.openPopup({ features: result.features, location: result.features[0].geometry });
+        }
+      })
+      .catch(() => {});
+  }
+
+  // Feature 3: checkbox to turn the grey-out-others behavior off/on for the current selection.
+  function setupIsolateToggle() {
+    document.getElementById("isolate-toggle").addEventListener("change", e => {
+      isolateSelected = e.target.checked;
+      const currentYear = Number(document.getElementById("year-slider").value) + minYear;
+      refreshLineEmphasis(currentYear);
+    });
+  }
+
+  // ---------- Map click -> sync sidebar ----------
+  function setupMapClick() {
+    view.on("click", evt => {
+      view.hitTest(evt).then(response => {
+        const hit = response.results.find(r => r.graphic && r.graphic.layer === pointLayer);
+        if (!hit) return;
+        const attrs = hit.graphic.attributes;
+        if (!attrs || !ancestors.has(attrs.Ancestor_ID)) return;
+        selectAncestor(attrs.Ancestor_ID, attrs.ObjectId);
+      });
+    });
+  }
+
+  // ---------- Search ----------
+  function setupSearch() {
+    document.getElementById("search").addEventListener("input", e => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll(".ancestor-item").forEach(el => {
+        const match = !q || el.dataset.name.includes(q);
+        el.classList.toggle("hidden-by-search", !match);
+      });
+      document.querySelectorAll("details.branch, details.gen").forEach(d => {
+        if (q) d.open = true;
+      });
+    });
+  }
+
+  // ---------- Timeline ----------
+  function buildTimeline() {
+    if (!isFinite(minYear) || !isFinite(maxYear)) { minYear = 1800; maxYear = 2020; }
+    const slider = document.getElementById("year-slider");
+    slider.min = 0;
+    slider.max = maxYear - minYear;
+    slider.value = 0;
+    document.getElementById("range-min").textContent = minYear;
+    document.getElementById("range-max").textContent = maxYear;
+    document.getElementById("year-label").textContent = minYear;
+
+    // Tick marks at years with real events (using effective year, so exact-date-only
+    // events show up too, not just ones with a Display_Year).
+    const yearSet = new Set();
+    ancestors.forEach(a => a.events.forEach(e => { if (e.effectiveYear !== null) yearSet.add(e.effectiveYear); }));
+    const ticks = document.getElementById("ticks");
+    yearSet.forEach(y => {
+      const pct = ((y - minYear) / (maxYear - minYear)) * 100;
+      const tick = document.createElement("div");
+      tick.className = "tick";
+      tick.style.left = pct + "%";
+      ticks.appendChild(tick);
+    });
+
+    slider.addEventListener("input", () => applyYear(minYear + Number(slider.value)));
+    applyYear(minYear);
+  }
+
+  function applyYear(year) {
+    document.getElementById("year-label").textContent = year;
+
+    // Global filter: emphasize points active around this year, dim everything else.
+    // Built from effectiveYear (client-side) via explicit ObjectIds rather than a
+    // SQL "Display_Year BETWEEN..." where-clause, so events that only carry an
+    // Exact_Date (no Display_Year) are correctly included instead of always being
+    // filtered out and permanently dimmed.
+    if (pointLayer) {
+      const includedIds = [];
+      ancestors.forEach(anc => anc.events.forEach(e => {
+        if (e.effectiveYear !== null && e.effectiveYear >= year - 5 && e.effectiveYear <= year + 5) {
+          includedIds.push(e.objectId);
+        }
+      }));
+      pointLayer.featureEffect = new FeatureEffect({
+        filter: new FeatureFilter({ objectIds: includedIds }),
+        includedEffect: "",
+        excludedEffect: "grayscale(100%) opacity(15%)"
+      });
+    }
+
+    refreshLineEmphasis(year);
+    focusLeadingEdge(year);
+  }
+
+  // ---------- Play ----------
+  function setupPlayButton() {
+    const btn = document.getElementById("play-btn");
+    const slider = document.getElementById("year-slider");
+    btn.addEventListener("click", () => {
+      isPlaying = !isPlaying;
+      btn.innerHTML = isPlaying ? "&#10074;&#10074;" : "&#9654;";
+      if (isPlaying) {
+        playTimer = setInterval(() => {
+          let v = Number(slider.value) + 1;
+          if (v > Number(slider.max)) v = 0;
+          slider.value = v;
+          applyYear(minYear + v);
+        }, 400);
+      } else {
+        clearInterval(playTimer);
+      }
+    });
+  }
+
+});
+</script>
+</body>
+</html>
