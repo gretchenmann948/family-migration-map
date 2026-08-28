@@ -380,13 +380,13 @@ require([
 
   const GREY_COLOR = [130, 130, 130];
 
-  // Bumped the default (unselected, not-yet-passed) opacity/width up a notch
-  // (0.35→0.5, size 3→4) -- at the old values the background lines were nearly
-  // invisible against imagery/terrain basemaps, which read as "lines aren't
-  // showing" even though they were technically being drawn.
+  // Selected only makes an already-passed segment brighter/more prominent than
+  // a normal ancestor's passed segment -- it no longer forces full brightness
+  // on segments that haven't been reached yet. An unreached segment (selected
+  // or not) sits at the same baseline dim style until its own year passes.
   function lineSymbol(color, selected, passed, greyed) {
     const useColor = greyed ? GREY_COLOR : color;
-    const opacity = greyed ? 0.12 : (selected ? 0.95 : (passed ? 0.7 : 0.5));
+    const opacity = greyed ? 0.12 : (passed ? (selected ? 0.95 : 0.7) : 0.5);
     const size = greyed ? 2 : (passed ? 6 : 4);
     return {
       type: "line-3d",
@@ -470,11 +470,13 @@ require([
   // NOTE: Graphic objects added straight to a GraphicsLayer have no built-in
   // "visible" property -- setting graphic.visible on them is silently a no-op,
   // so segments are actually added to / removed from lineLayer to hide/show
-  // them (both for the generation/grandparent-line checkboxes, and for the
-  // progressive reveal of the selected ancestor's path below).
+  // them (used for the generation/grandparent-line checkboxes).
   //
-  // A segment "lights up" (full thickness/opacity) once its OWN endpoint year
-  // has been reached -- not when the whole ancestor's path is complete.
+  // A segment "lights up" (full thickness, and brighter still if it belongs to
+  // the selected ancestor) once its OWN endpoint year has been reached -- not
+  // when the whole ancestor's path is complete, and not just for the selected
+  // ancestor. Before that, every segment (selected or not) sits at the same
+  // baseline dim style.
   function refreshLineEmphasis(year) {
     const hiddenIds = getHiddenAncestorIds();
     lineSegments.forEach((segs, id) => {
@@ -486,13 +488,11 @@ require([
 
       segs.forEach(seg => {
         const reached = seg.toYear !== null && seg.toYear !== undefined && year >= seg.toYear;
-        // While this ancestor is the one selected, only draw segments whose
-        // endpoint year has actually been reached yet -- this is the
-        // progressive reveal tied to the slider. Every other ancestor (or the
-        // selected one when nobody is selected) shows its whole static path;
-        // only each segment's own thickness/opacity depends on whether it's
-        // individually been "reached".
-        const shouldShow = !isHidden && (!isSelected || reached);
+        // The selected ancestor's full path is always shown (same as every
+        // other ancestor) -- selection no longer hides segments that haven't
+        // been reached yet. Each segment's own "reached" state drives whether
+        // it's at baseline or lit up, via lineSymbol's passed/selected params.
+        const shouldShow = !isHidden;
         const currentlyInLayer = lineLayer.graphics.includes(seg.graphic);
 
         if (!shouldShow) {
@@ -501,10 +501,7 @@ require([
         }
         if (!currentlyInLayer) lineLayer.add(seg.graphic);
 
-        // A segment of the selected ancestor's progressively-revealed path is
-        // only ever shown once reached, so it's always styled as "passed".
-        const passed = isSelected ? true : reached;
-        seg.graphic.symbol = lineSymbol(color, isSelected, passed, greyed);
+        seg.graphic.symbol = lineSymbol(color, isSelected, reached, greyed);
       });
     });
   }
